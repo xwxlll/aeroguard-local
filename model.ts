@@ -1,9 +1,9 @@
-export type Kind="asset"|"issue"|"check"|"doc"|"plan";
+export type Kind="asset"|"issue"|"check"|"doc"|"plan"|"round";
 export type Entry={id:string,kind:Kind,rev:number,name:string,history?:{date:string,result:string,note:string,owner:string,evidence?:string}[],[k:string]:any};
 export const unknown="待确认";
-export const assetTypes=["无人机","地面站","云平台","服务器","数据库","中间件","业务服务","其他"];
-export const levels=["高危","中危","低危",unknown];
-export const states=["待整改","整改中","待复测","已关闭",unknown];
+export const assetTypes=["业务系统","无人机","地面站","云平台","服务器","数据库","中间件","业务服务","其他"];
+export const levels=["严重","高危","中高","中危","低危","信息",unknown];
+export const states=["待整改","整改中","待复测","已关闭","历史归档","范围说明","待核实",unknown];
 export const checks=["代码审计","依赖检查","敏感信息扫描","容器安全","HTTP 安全"];
 export const docTypes=["渗透测试报告","整改通知","月报","工作计划","复测证据","其他资料"];
 export const workStates=["待开展","进行中","已完成"];

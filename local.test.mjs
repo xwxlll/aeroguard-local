@@ -58,3 +58,26 @@ test('localhost startup, workflow, attachments and persistence',{timeout:30000},
  assert.equal(await download.text(),content);
  assert.ok(download.headers.get('content-disposition').includes(encodeURIComponent(file.name)));
 });
+
+test('local package preview, atomic retry and Word report',async()=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const {createHash}=await import('node:crypto');
+ const {importPack}=await import('./import-pack.mjs');
+ const {createRoundReport}=await import('./round-report.mjs');
+ const db=new DatabaseSync(':memory:');
+ db.exec('CREATE TABLE records(id TEXT PRIMARY KEY,kind TEXT,revision INTEGER,payload TEXT);CREATE TABLE attachments(id TEXT PRIMARY KEY,name TEXT,content BLOB)');
+ try{
+   const id=randomUUID(),key=randomUUID(),bytes=Buffer.from('attachment');
+   const pack={format:'aeroguard-local/1',records:[{id,kind:'doc',name:'示例资料',file:{key,name:'note.txt'}}],files:[{key,name:'note.txt',base64:bytes.toString('base64'),sha256:createHash('sha256').update(bytes).digest('hex')}]};
+   assert.equal(importPack(db,pack,false).newRecords,1);
+   assert.equal(db.prepare('SELECT count(*) AS n FROM records').get().n,0);
+   const missing={id:randomUUID(),kind:'issue',name:'关系校验',reportId:randomUUID()};
+   assert.throws(()=>importPack(db,{...pack,records:[...pack.records,missing]},true));
+   assert.equal(db.prepare('SELECT count(*) AS n FROM attachments').get().n,0);
+   assert.equal(importPack(db,pack,true).newFiles,1);
+   assert.equal(importPack(db,pack,true).existing,1);
+   const issue={id:randomUUID(),kind:'issue',name:'示例记录',level:'低危'};
+   const report=createRoundReport({name:'单元验证',observations:{[issue.id]:{result:'待核查',note:''}}},[issue]);
+   assert.equal(report.readUInt32LE(0),0x04034b50);assert.ok(report.includes(Buffer.from('本轮确认 0 条')));
+ }finally{db.close()}
+});

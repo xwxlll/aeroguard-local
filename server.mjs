@@ -1,3 +1,5 @@
+import {importPack} from './import-pack.mjs';
+import {createRoundReport} from './round-report.mjs';
 import http from 'node:http';
 import {randomUUID} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
@@ -26,7 +28,7 @@ const insertRecord=db.prepare('INSERT INTO records VALUES(?,?,?,?) ON CONFLICT(i
 const updateRecord=db.prepare('UPDATE records SET revision=?, payload=? WHERE id=? AND kind=? AND revision=?');
 const addFile=db.prepare('INSERT INTO attachments VALUES(?,?,?)');
 const getFile=db.prepare('SELECT name, content FROM attachments WHERE id=?');
-const kinds=new Set(['asset','issue','check','plan','doc']);
+const kinds=new Set(['asset','issue','check','plan','doc','round']);
 const uuid=/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 const fileLimit=20*1024*1024;
 const staticFiles=new Map([
@@ -57,6 +59,12 @@ async function saveRecord(req,res){
     !Number.isSafeInteger(row.rev)||row.rev<0)reject(400,'请检查名称、类型和记录版本');
   if(row.history!==undefined && (!Array.isArray(row.history)||row.history.some(h=>!h||typeof h.note!=='string'||typeof h.result!=='string')))reject(400,'复测历史格式错误');
   if(row.kind==='issue' && row.status==='已关闭' && row.history?.at(-1)?.result!=='通过')reject(400,'关闭问题前请记录通过的复测结论');
+  if(row.kind==='round'){
+    for(const [id,obs] of Object.entries(row.observations||{})){
+      if(!uuid.test(id)||!obs||!['待核查','本轮确认','本轮未发现','无法验证','超出范围'].includes(obs.result)||
+        typeof obs.note!=='string'||(obs.result!=='待核查'&&!obs.note.trim())||(obs.result==='本轮确认'&&!String(obs.evidence||'').trim()))reject(400,'请填写核查结果、说明与确认证据');
+    }
+  }
   const next={...row,name:row.name.trim(),date:row.date||dateNow(),updated:dateNow(),rev:row.rev+1};
   const payload=JSON.stringify(next);
   const change=row.rev===0 ? insertRecord.run(row.id,row.kind,1,payload) : updateRecord.run(next.rev,payload,row.id,row.kind,row.rev);
@@ -84,6 +92,20 @@ const server=http.createServer(async(req,res)=>{
     if(!hosts.has(host))reject(403,'仅接受本机访问');
     if(req.headers.origin && req.headers.origin!=='http://'+host)reject(403,'请求来源不匹配');
     const url=new URL(req.url,'http://'+host);
+    if(req.method==='POST'&&['/api/import/preview','/api/import/apply'].includes(url.pathname)){
+      if(!req.headers['content-type']?.startsWith('application/json'))reject(415,'需要 JSON 工作包');
+      const bytes=await readBody(req,32*1024*1024);
+      let pack;try{pack=JSON.parse(bytes)}catch{reject(400,'工作包 JSON 格式错误')}
+      return json(res,200,importPack(db,pack,url.pathname.endsWith('/apply')));
+    }
+    if(req.method==='GET'&&url.pathname==='/api/round-report'){
+      const rows=mergeRows(getRecords.all().map(r=>JSON.parse(r.payload)));
+      const round=rows.find(r=>r.kind==='round'&&r.id===url.searchParams.get('id'));
+      if(!round)reject(404,'未找到自查批次');
+      const file=createRoundReport(round,rows);
+      res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','Content-Disposition':"attachment; filename*=UTF-8''"+encodeURIComponent(round.name+'-自查报告.docx')});
+      return res.end(file);
+    }
     if(url.pathname==='/api/records'){
       if(req.method==='GET')return json(res,200,mergeRows(getRecords.all().map(r=>JSON.parse(r.payload))));
       if(req.method==='POST')return await saveRecord(req,res);
